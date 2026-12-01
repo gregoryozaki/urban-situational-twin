@@ -1,0 +1,195 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{A Human-in-the-Loop Situational Digital Twin for Urban Flood and Fire Monitoring from Calibrated Multimodal Citizen Reports}
+
+\author{\IEEEauthorblockN{Gregory Gabriel Ozaki Coelho, Ana Paula Guimar\~aes Xavier,\\ Hidelbrando Ferreira Rodrigues, Rainer Xavier de Amorim}
+\IEEEauthorblockA{Federal University of Amazonas (UFAM), Brazil\\
+\{gregory.coelho, ana.xavier, hrodrigues, raineramorim\}@ufam.edu.br}}
+
+\maketitle
+
+\begin{abstract}
+Digital twins of cities are increasingly proposed for disaster management, but most rely on physical sensors and models and treat citizens and human operators as external to the loop. In data-scarce urban regions such as the Brazilian Amazon, citizen reports are often the earliest evidence of floods and fires, yet they are noisy, mislocated, delayed by intermittent connectivity, and classified by imperfect AI models. This paper presents a situational digital twin that maintains a calibrated belief over event families for every H3 cell of the city, synchronised by three observation streams: sensor-derived context priors (river stage, rainfall and fire hotspots), calibrated multimodal likelihoods from citizen reports, and operator decisions that close the human-in-the-loop. We (i) calibrate a Portuguese BERTimbau report classifier with temperature scaling, reducing the expected calibration error from 0.096 to 0.050 and errors made with confidence above 0.9 from 20 to 4 on 270 held-out public-source texts; (ii) replace a rule-based text--image fusion that abstains on 26\% of cases by a product-of-experts fusion that reaches 0.93 accuracy with an ECE of 0.014 at full coverage; and (iii) evaluate the twin in a 72-h semi-synthetic replay of Manaus with limited operator capacity, where cell-level triage driven by the twin removes redundant validations and confirms more events earlier than report-level queues. The twin state is exposed as NGSI-LD entities for interoperability.
+\end{abstract}
+
+\begin{IEEEkeywords}
+digital twin, human-in-the-loop, calibration, multimodal fusion, disaster management, smart cities
+\end{IEEEkeywords}
+
+\section{Introduction}
+Floods, flash floods and urban fires affect cities whose response agencies need to know, quickly, \emph{where} something is happening, \emph{what} it is and \emph{how sure} they are. Digital twins (DTs) promise exactly this situational awareness by keeping a virtual representation synchronised with its physical counterpart~\cite{grieves2017dt,kritzinger2018dt}. City-scale DTs for disaster management have been envisioned as the integration of sensing, analytics and human decision-making~\cite{ford2020smart,fan2021dcdt}, but in practice they are dominated by dense sensor networks and physics-based models that are rarely available in cities of the Amazon region, where connectivity is intermittent and official real-time data are sparse.
+
+Citizen reports are an alternative and often earlier source of evidence~\cite{kankanamge2019crowd,imran2015survey}. In previous work we built a citizen-reporting and decision-support prototype in which a mobile PWA collects geolocated photos and descriptions offline, an AI service pre-classifies them (MobileNetV3 for images, BERTimbau for Portuguese text) and public managers validate each occurrence~\cite{coelho2026mapping}. That design keeps the human in charge, but it reasons \emph{per report}: it has no persistent representation of the city state, it shows uncalibrated confidences, its rule-based fusion abstains whenever modalities disagree, and every report consumes operator time even when it describes an already confirmed event.
+
+This paper turns that pipeline into a human-centric DT. Our contributions are:
+\begin{enumerate}
+\item a \textbf{situational DT architecture} whose state is a calibrated belief over event families per H3 cell~\cite{h3}, synchronised by sensor context priors, citizen evidence and operator decisions, and exposed as NGSI-LD entities~\cite{etsi2023ngsild};
+\item a \textbf{calibrated product-of-experts fusion} of text and image evidence that replaces abstaining rules with a probabilistic posterior, evaluated on held-out real texts;
+\item a \textbf{human-in-the-loop triage} policy in which operators validate twin cells rather than reports, evaluated in a 72-h replay of Manaus under limited operator capacity.
+\end{enumerate}
+Code, data manifests and experiment scripts will be made openly available.
+
+\section{Related Work}
+\textbf{Digital twins for disasters.} Kritzinger \emph{et al.}~\cite{kritzinger2018dt} distinguish digital models, shadows and twins by the automation of the data flow between physical and virtual entities. Ford and Wolf~\cite{ford2020smart} and Fan \emph{et al.}~\cite{fan2021dcdt} argue that disaster DTs must fuse heterogeneous sensing with artificial and human intelligence; our work instantiates that vision for crowd evidence and makes the operator an explicit synchronisation channel, in line with the human-centric orientation of Industry 5.0~\cite{leng2022industry5}.
+\textbf{Crowd and multimodal crisis informatics.} Social-media and crowdsourced reports have been mined for situational awareness~\cite{imran2015survey,alam2018crisismmd}, typically with multimodal deep models~\cite{baltrusaitis2019multimodal}; such work optimises per-item accuracy and rarely maintains a spatial state or models operator workload.
+\textbf{Trustworthy AI for decision support.} Disaster AI must expose uncertainty and keep human oversight~\cite{albahri2024trustworthy,nist2023airmf}. Modern networks are over-confident and benefit from temperature scaling~\cite{guo2017calibration}; selective classification~\cite{geifman2017selective} and learning to defer~\cite{madras2018defer} formalise when a model should hand a case to a human. We combine these ideas inside a DT rather than at the level of a single classifier.
+
+\section{Situational Twin Architecture}
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+ box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, inner sep=3pt, fill=white},
+ arr/.style={-{Latex[length=1.8mm]}, semithick}]
+\node[box, fill=gray!10, text width=27mm] (cit) at (0,0.9) {Citizens: PWA with\\offline queue and sync};
+\node[box, fill=gray!10, text width=27mm] (sens) at (0,-0.9) {Open sensors: river stage,\\rainfall, fire hotspots};
+\node[box, text width=30mm] (ai) at (4.1,0.9) {Calibrated text and image\\classifiers, PoE fusion};
+\node[box, text width=30mm] (ctx) at (4.1,-0.9) {Context prior $\pi_x(e)$\\per cell};
+\node[box, fill=blue!8, text width=38mm, minimum height=27mm] (twin) at (9.4,0) {\textbf{Situational twin state}\\[2pt] belief $b_x(e)$ for every H3 cell $x$,\\ $e\in\{$flood, fire, none$\}$;\\ temporal decay; status;\\ report provenance};
+\node[box, text width=28mm] (q) at (14.2,0.9) {Triage queue of cells\\with $b_x(\neg\text{none})\ge\tau$};
+\node[box, text width=28mm] (ngsi) at (14.2,-0.9) {NGSI-LD entities\\(SituationalTwinCell)};
+\node[box, fill=orange!14, text width=28mm] (op) at (14.2,-2.6) {Operator:\\validate or reject};
+\draw[arr] (cit) -- node[above, font=\scriptsize]{reports} (ai);
+\draw[arr] (sens) -- node[above, font=\scriptsize]{readings} (ctx);
+\draw[arr] (ai.east) -- node[above, font=\scriptsize]{likelihood $\ell_r$} (ai.east -| twin.west);
+\draw[arr] (ctx.east) -- node[below, font=\scriptsize]{Bayes re-basing} (ctx.east -| twin.west);
+\draw[arr] (twin.east |- q.west) -- (q.west);
+\draw[arr] (twin.east |- ngsi.west) -- (ngsi.west);
+\draw[arr] (q.east) -- ++(4mm,0) |- (op.east);
+\draw[arr, dashed] (op.west) -| node[below, pos=0.3, font=\scriptsize]{decision as a high-reliability observation} (twin.south);
+\end{tikzpicture}
+\caption{Proposed situational twin. Citizen evidence, sensor context and operator decisions synchronise a per-cell belief; the operator is part of the twin loop, not only a consumer of its outputs.}
+\label{fig:arch}
+\end{figure*}
+
+Fig.~\ref{fig:arch} summarises the architecture. The \emph{physical entity} is the urban area, discretised into H3 resolution-8 cells ($\approx$0.7\,km$^2$), together with the events occurring in it. For each cell $x$ the \emph{virtual entity} stores a belief $b_x(e)$ over event families $e\in\{\textsc{flood},\textsc{fire},\textsc{none}\}$, a context prior $\pi_x(e)$, a verification status (unverified, confirmed, rejected) and the provenance of every attached report. Components of that prototype are reused unchanged as data sources: the offline-first PWA supplies reports with device timestamps and GPS, and the AI service supplies model outputs and versions.
+
+\textbf{Context priors.} Open sensors act as priors rather than as ground truth. For riverside cells, $\pi_x(\textsc{flood})=0.01+0.6\,\sigma\big((h_t-\hat\theta_x)/0.08\big)$, where $h_t$ is the Rio Negro stage and $\hat\theta_x$ an (imperfect) estimate of the stage at which the cell floods; cells prone to flash flooding receive $\pi_x(\textsc{flood})\ge0.15$ for six hours after intense rain; a satellite fire hotspot raises $\pi_x(\textsc{fire})$ to 0.3 for four hours. When the prior changes, the belief is re-based by Bayes' rule, $b_x\propto b_x\,\pi^{\text{new}}_x/\pi^{\text{old}}_x$.
+
+\textbf{Crowd evidence.} A report $r$ at cell $x$ contributes a likelihood $\ell_r(e)$ obtained by the fusion of Section~\ref{sec:fusion}. Because reports can be wrong or malicious, the update is tempered by a reliability exponent $\rho$: $b_x\propto b_x\,\ell_r^{\rho}$ with $\rho=0.6$; GPS noise is modelled by also updating the first H3 ring with exponent $0.25\rho$.
+
+\textbf{Temporal dynamics.} Without new evidence, unverified beliefs relax towards the prior with a half-life of 3\,h, $b_x\leftarrow\lambda b_x+(1-\lambda)\pi_x$, so stale reports do not keep a cell alarmed indefinitely.
+
+\textbf{Human in the loop.} The operator is not a consumer of the twin but one of its sensors. A validation is an observation with reliability $0.97$ that drives $b_x$ towards the confirmed family (or towards \textsc{none} on rejection) and sets the cell status. Reports that later fall in a confirmed cell are attached to it without a new validation, and rejected cells are reopened after 2\,h. Operators see a queue of \emph{cells} with $b_x(\neg\textsc{none})\ge\tau$ ($\tau=0.5$), ordered by belief; cells below $\tau$ remain visible on the map but are deferred.
+
+\textbf{Interoperability.} Each cell is published as an NGSI-LD entity (\texttt{SituationalTwinCell}) with a GeoProperty polygon and the properties \texttt{eventBelief}, \texttt{contextPrior}, \texttt{uncertainty} (normalised entropy), \texttt{verificationStatus} and \texttt{reportCount}, so that the twin can be consumed by FIWARE-based smart-city platforms~\cite{etsi2023ngsild}, the city-scale counterpart of the information models used in industrial DTs.
+
+\section{Calibrated Multimodal Evidence}\label{sec:fusion}
+\textbf{Classifiers.} The text model is BERTimbau~\cite{souza2020bertimbau} fine-tuned on 9 classes (seven COBRADE flood and fire categories plus \textsc{other} and \textsc{insufficient\_info}); the image model is MobileNetV3-Large~\cite{howard2019mobilenetv3} trained on D-Fire~\cite{venancio2022fire} and flood images with classes \textsc{flood\_water}, \textsc{fire\_smoke} and \textsc{other}. Both are reused from our previous prototype; this paper only post-processes their outputs.
+
+\textbf{Calibration.} We fit a single temperature $T$ by negative log-likelihood~\cite{guo2017calibration}. Because the only realistic text data are 270 held-out excerpts from public sources (30 per class, never used in training), we use 5-fold cross-fitting: each text is calibrated with a $T$ fitted on the other folds.
+
+\textbf{Fusion.} Text probabilities are collapsed to families (\textsc{insufficient\_info} mass is spread uniformly, so it carries no evidence). Assuming conditional independence of modalities given the event, the posterior is a product of experts~\cite{hinton2002poe}:
+\begin{equation}
+p(e\mid t,v)\propto \frac{p_T(e\mid t)}{\bar p(e)}\,\frac{p_V(e\mid v)}{\bar p(e)}\,\bar p(e),
+\end{equation}
+with $\bar p$ the (uniform) training prior; a missing photo contributes a flat term. The likelihood passed to the twin is $\ell_r(e)=p(e\mid t,v)/\bar p(e)$, and the cell prior enters through the twin update. The baseline prototype instead outputs the shared family when modalities agree, \textsc{conflict} when they disagree and \textsc{partial} otherwise.
+
+\section{Experimental Setup}
+\textbf{Paired multimodal set.} No real paired text--image reports exist yet, so for each of the 270 texts we draw 20 visual outputs whose scene family matches the text; 15\% of event texts are paired with a non-event scene to emulate \emph{misperceptions} (e.g., smoke from a controlled burn, mentioned by a fire-brigade officer during the evaluation of our previous prototype). Visual outputs are sampled from the measured test confusion matrix of the image model (4,305 images, accuracy 0.946) and, for errors, from its empirical error confidences. Text outputs are the real model outputs. The target is the scene family.
+
+\textbf{Replay scenario.} We replay 72\,h over 331 H3 cells around downtown Manaus: riverside cells flood when a rising Rio Negro stage (28.6\,m$\to$29.9\,m, the range of the 2021 record flood season) exceeds a per-cell threshold; a 3-h storm triggers flash floods in 14 inland cells; ten fires of 1--4\,h start at random times, half detected by satellite with up to 3\,h of lag. Active cells emit reports at 1.2\,h$^{-1}$ (at most 12 per event) and the city emits 3\,h$^{-1}$ false or irrelevant reports (50\% irrelevant, 25\% insufficient, 25\% misperceptions). Each report reuses one real text output (and, with probability 0.85, a sampled photo output), has 250\,m GPS noise and, with probability 0.3, an offline delay with mean 45\,min. One or two operators each spend 5\,min per validation and decide correctly with probability 0.95. The stage-to-flood estimate has 5\,cm of noise. We compare three triage policies: \emph{FIFO} (baseline: every report in arrival order), \emph{confidence} (reports ordered by the highest raw event confidence) and \emph{twin} (cells ordered by belief), plus ablations without context priors, without operator feedback and with uncalibrated text. Results are averaged over 10 random seeds.
+
+\section{Results}
+\begin{table}[t]
+\centering
+\caption{Text calibration on 270 held-out texts (5-fold cross-fitted temperature, $T\approx1.47$).}
+\label{tab:cal}
+\begin{tabular}{lcccccc}
+\toprule
+ & Acc. & ECE & NLL & Brier & AURC & Err$_{>0.9}$ \\
+\midrule
+Raw & 0.796 & 0.096 & 0.869 & 0.329 & 0.061 & 20 \\
+Calibrated & 0.796 & \textbf{0.050} & \textbf{0.769} & \textbf{0.312} & 0.062 & \textbf{4} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/text_calibration.pdf}
+\caption{Text model: reliability diagram (left) and risk--coverage curve (right) before and after temperature scaling.}
+\label{fig:cal}
+\end{figure}
+
+\textbf{Calibration.} The text model is over-confident ($T\approx1.47$ in every fold). Temperature scaling halves the ECE and cuts errors made with confidence above 0.9 from 20 to 4 (Table~\ref{tab:cal}, Fig.~\ref{fig:cal}); the mean top confidence on \textsc{insufficient\_info} texts, the class the model most often misses (recall 0.10), drops from 0.75 to 0.63. Ranking-based metrics (AURC, selective risk of 0.12 at 80\% coverage) are unchanged, as expected for a monotone transformation: calibration does not make the classifier better, it makes its confidence usable as evidence.
+
+\begin{table}[t]
+\centering
+\caption{Family-level fusion on 5,400 paired cases (target: scene family).}
+\label{tab:fusion}
+\begin{tabular}{lcccc}
+\toprule
+ & Cover. & Acc. & Macro-F1 & ECE \\
+\midrule
+Text only (calibrated) & 1.00 & 0.771 & 0.725 & 0.119 \\
+Image only & 1.00 & 0.942 & 0.940 & 0.026 \\
+Rule fusion (baseline) & 0.74 & 0.994$^\dagger$ & -- & -- \\
+PoE fusion, raw text & 1.00 & 0.869 & 0.850 & 0.082 \\
+PoE fusion, calibrated text & 1.00 & \textbf{0.926} & \textbf{0.918} & \textbf{0.014} \\
+\bottomrule
+\multicolumn{5}{l}{\footnotesize $^\dagger$on the 74\% of decided cases; 0.735 if abstentions count as errors.}
+\end{tabular}
+\end{table}
+
+\textbf{Fusion.} Table~\ref{tab:fusion} shows that the rule-based policy is precise but abstains on 26\% of the cases, including 96\% of misperceptions. Product-of-experts fusion always returns a posterior; with raw text probabilities, however, the over-confident text expert dominates and accuracy is 0.869, whereas calibrating the text first raises it to 0.926 and yields the best-calibrated output (ECE 0.014). Calibration also more than doubles the share of misperceptions resolved correctly (0.26$\to$0.61). Images alone are slightly more accurate here because the target is defined by the scene, but 15\% of reports carry no photo, and only the fused posterior is calibrated well enough to be accumulated across reports in the twin.
+
+\begin{table}[t]
+\centering
+\caption{72-h Manaus replay (123 events, $\approx$1,420 reports; mean of 10 seeds). Conf.: events confirmed; $\le$60: confirmed within 60\,min (all / short flash-flood and fire events); Val./ev.: validations per confirmed event; Red.: redundant validations; Backlog: reports never reviewed.}
+\label{tab:replay}
+\setlength{\tabcolsep}{2.5pt}\footnotesize
+\begin{tabular}{llcccccc}
+\toprule
+Ops & Policy & Conf. & TTC$_{50}$ & $\le$60 (all/short) & Val./ev. & Red. & Backlog \\
+\midrule
+\multirow{3}{*}{1} & FIFO & 0.42 & 871 & 0.04 / 0.08 & 13.9 & 0.66 & 709 \\
+ & Confidence & 0.94 & 28.6 & 0.77 / 0.48 & 6.2 & 0.69 & 709 \\
+ & Twin (ours) & \textbf{0.97} & \textbf{18.6} & \textbf{0.83} / \textbf{0.59} & \textbf{3.4} & \textbf{0} & \textbf{0} \\
+\midrule
+\multirow{3}{*}{2} & FIFO & 0.89 & 217 & 0.14 / 0.31 & 12.3 & 0.75 & 71 \\
+ & Confidence & \textbf{0.98} & 18.2 & \textbf{0.92} / \textbf{0.68} & 11.2 & 0.77 & 71 \\
+ & Twin (ours) & 0.97 & \textbf{15.9} & 0.85 / 0.65 & \textbf{4.0} & \textbf{0} & \textbf{0} \\
+\midrule
+\multicolumn{8}{l}{\emph{Ablations (1 operator)}}\\
+ & no context & 0.95 & 22.4 & 0.81 / 0.53 & 3.5 & 0 & 0 \\
+ & no feedback & 0.97 & 19.3 & 0.82 / 0.59 & 3.7 & 0 & 0 \\
+ & raw text & 0.97 & 19.0 & 0.83 / 0.62 & 3.6 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/time_to_confirmation.pdf}
+\caption{Share of events confirmed by an operator as a function of time since onset (all seeds pooled).}
+\label{fig:ttc}
+\end{figure}
+
+\textbf{Replay.} Table~\ref{tab:replay} and Fig.~\ref{fig:ttc} summarise the replay. With a single operator the report stream ($\approx$20\,h$^{-1}$) exceeds capacity (12\,h$^{-1}$): the FIFO workflow of the baseline prototype collapses (42\% of events confirmed, median 14.5\,h), and ranking reports by confidence helps (94\%) but spends 69\% of validations on events that were already confirmed and leaves $\approx$709 reports unreviewed. Validating twin cells confirms 97\% of events with a median of 18.6\,min, needs 3.4 validations per confirmed event instead of 6.2, and never builds a backlog. With two operators the confidence queue catches up and confirms slightly more events within one hour (0.92 vs.\ 0.85), but at 2.8 times the operator effort (1,350 vs.\ 474 validations), 77\% of them redundant; the twin keeps the lowest median time to confirmation. The price of cell-level triage is that about half of its validations go to cells fed by false or mislocated reports, which the operator rejects; it is affordable because the twin leaves spare capacity. The belief of the twin discriminates truly active cells with an AUROC of 0.994.
+
+\textbf{Ablations.} Removing sensor context increases the median time to confirmation by 20\% (18.6$\to$22.4\,min) and lowers AUROC to 0.983, mostly through riverside floods anticipated by the river stage. Ignoring operator feedback (status changes only) costs 10--15\% more validations, since rejected cells keep their high belief and re-enter the queue sooner. Using uncalibrated text pushes more cells over the threshold: it catches slightly more short events (0.62 vs.\ 0.59 within 1\,h) at the cost of 8--9\% more validations, i.e., calibration shifts the twin towards fewer false alarms rather than more detections; $\tau$ can be tuned to choose the operating point.
+
+
+\section{Discussion and Limitations}
+The results support three design choices for human-centric DTs in data-scarce cities. First, AI outputs should enter the twin as \emph{calibrated evidence}, not as decisions; without calibration the strongest-looking expert dominates. Second, the operator's attention is the scarce resource, and representing the city state (rather than a list of reports) is what allows duplicate evidence to be absorbed. Third, operator decisions are informative observations that should update the twin, not just close tickets. The study has clear limitations: the replay is semi-synthetic (real text outputs, sampled visual outputs, synthetic event geometry and report process); the paired set assumes conditional independence of modalities; the text calibration set has only 270 balanced samples; and no operator study has been conducted yet. Future work includes a pilot with Civil Defence and fire-brigade operators measuring workload and trust, real paired reports from field deployments, and learned reliability per reporter.
+
+\section{Conclusion}
+The proposed approach turns a citizen-reporting prototype into a situational digital twin in which sensors, calibrated multimodal AI and human operators jointly synchronise a probabilistic city state. Calibrating the report classifier and fusing modalities as a product of experts removes abstentions while yielding well-calibrated evidence, and validating twin cells instead of reports makes better use of scarce operator time in a replay of Manaus. The twin state is exposed through NGSI-LD, paving the way for integration with smart-city platforms.
+
+\section*{Acknowledgment}
+This work was supported by the Federal University of Amazonas (UFAM).
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

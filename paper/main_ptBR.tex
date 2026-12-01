@@ -1,0 +1,199 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
+\usepackage[hidelinks]{hyperref}
+
+\renewcommand{\figurename}{Fig.}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\refname}{Referências}
+\renewcommand{\abstractname}{Resumo}
+\renewcommand{\IEEEkeywordsname}{Palavras-chave}
+\begin{document}
+
+\title{Gêmeo Digital Situacional com Humano no Laço para o Monitoramento de Inundações e Incêndios Urbanos a partir de Relatos Cidadãos Multimodais Calibrados}
+
+\author{\IEEEauthorblockN{Gregory Gabriel Ozaki Coelho, Ana Paula Guimar\~aes Xavier,\\ Hidelbrando Ferreira Rodrigues, Rainer Xavier de Amorim}
+\IEEEauthorblockA{Universidade Federal do Amazonas (UFAM), Brasil\\
+\{gregory.coelho, ana.xavier, hrodrigues, raineramorim\}@ufam.edu.br}}
+
+\maketitle
+
+\begin{abstract}
+Gêmeos digitais de cidades vêm sendo cada vez mais propostos para a gestão de desastres, mas a maioria depende de sensores físicos e modelos físicos e trata cidadãos e operadores humanos como externos ao laço. Em regiões urbanas com escassez de dados, como a Amazônia brasileira, relatos cidadãos costumam ser a primeira evidência de inundações e incêndios, mas são ruidosos, mal localizados, atrasados pela conectividade intermitente e classificados por modelos de IA imperfeitos. Este artigo apresenta um gêmeo digital situacional que mantém uma crença calibrada sobre famílias de eventos para cada célula H3 da cidade, sincronizada por três fluxos de observação: priors de contexto derivados de sensores (cota do rio, chuva e focos de calor), verossimilhanças multimodais calibradas dos relatos cidadãos e decisões do operador que fecham o laço com o humano. Nós (i) calibramos um classificador BERTimbau de relatos em português com temperature scaling, reduzindo o erro de calibração esperado de 0,096 para 0,050 e os erros com confiança acima de 0,9 de 20 para 4 em 270 textos independentes de fontes públicas; (ii) substituímos uma fusão texto--imagem baseada em regras, que se abstém em 26\% dos casos, por uma fusão de produto de especialistas que atinge acurácia de 0,93 com ECE de 0,014 e cobertura total; e (iii) avaliamos o gêmeo em um replay semi-sintético de 72~h em Manaus com capacidade limitada de operadores, no qual a triagem por célula guiada pelo gêmeo elimina validações redundantes e confirma mais eventos, mais cedo, do que filas por relato. O estado do gêmeo é exposto como entidades NGSI-LD para interoperabilidade.
+\end{abstract}
+
+\begin{IEEEkeywords}
+gêmeo digital, humano no laço, calibração, fusão multimodal, gestão de desastres, cidades inteligentes
+\end{IEEEkeywords}
+
+\section{Introdução}
+Inundações, enxurradas e incêndios urbanos afetam cidades cujos órgãos de resposta precisam saber rapidamente \emph{onde} algo está acontecendo, \emph{o que} é e \emph{com que certeza}. Gêmeos digitais (GDs) prometem exatamente essa consciência situacional ao manter uma representação virtual sincronizada com sua contraparte física~\cite{grieves2017dt,kritzinger2018dt}. GDs em escala urbana para a gestão de desastres foram concebidos como a integração de sensoriamento, análise de dados e tomada de decisão humana~\cite{ford2020smart,fan2021dcdt}, mas, na prática, são dominados por redes densas de sensores e modelos físicos raramente disponíveis nas cidades da região amazônica, onde a conectividade é intermitente e os dados oficiais em tempo real são escassos.
+
+Relatos cidadãos são uma fonte alternativa e, muitas vezes, mais precoce de evidência~\cite{kankanamge2019crowd,imran2015survey}. Em trabalho anterior construímos um protótipo de registro cidadão e apoio à decisão no qual uma PWA móvel coleta fotos e descrições georreferenciadas mesmo offline, um serviço de IA as pré-classifica (MobileNetV3 para imagens, BERTimbau para texto em português) e gestores públicos validam cada ocorrência~\cite{coelho2026mapping}. Esse desenho mantém o humano no comando, mas raciocina \emph{por relato}: não há representação persistente do estado da cidade, as confianças exibidas não são calibradas, a fusão por regras se abstém sempre que as modalidades discordam e cada relato consome tempo do operador mesmo quando descreve um evento já confirmado.
+
+Este artigo transforma esse fluxo em um GD centrado no humano. Nossas contribuições são:
+\begin{enumerate}
+\item uma \textbf{arquitetura de GD situacional} cujo estado é uma crença calibrada sobre famílias de eventos por célula H3~\cite{h3}, sincronizada por priors de contexto de sensores, evidência cidadã e decisões do operador, e exposta como entidades NGSI-LD~\cite{etsi2023ngsild};
+\item uma \textbf{fusão calibrada por produto de especialistas} das evidências de texto e imagem, que substitui regras com abstenção por um posterior probabilístico, avaliada em textos reais independentes;
+\item uma política de \textbf{triagem com humano no laço} na qual operadores validam células do gêmeo em vez de relatos, avaliada em um replay de 72~h em Manaus com capacidade limitada de operadores.
+\end{enumerate}
+O código, os manifestos de dados e os scripts dos experimentos serão disponibilizados abertamente.
+
+\section{Trabalhos Relacionados}
+\textbf{Gêmeos digitais para desastres.} Kritzinger \emph{et al.}~\cite{kritzinger2018dt} distinguem modelos, sombras e gêmeos digitais pelo grau de automação do fluxo de dados entre as entidades física e virtual. Ford e Wolf~\cite{ford2020smart} e Fan \emph{et al.}~\cite{fan2021dcdt} defendem que GDs para desastres devem fundir sensoriamento heterogêneo com inteligência artificial e humana; nosso trabalho instancia essa visão para evidência cidadã e torna o operador um canal explícito de sincronização, em linha com a orientação centrada no humano da Indústria 5.0~\cite{leng2022industry5}.
+\textbf{Informática de crises colaborativa e multimodal.} Relatos de redes sociais e de crowdsourcing têm sido explorados para consciência situacional~\cite{imran2015survey,alam2018crisismmd}, em geral com modelos profundos multimodais~\cite{baltrusaitis2019multimodal}; esses trabalhos otimizam a acurácia por item e raramente mantêm um estado espacial ou modelam a carga de trabalho do operador.
+\textbf{IA confiável para apoio à decisão.} A IA aplicada a desastres deve expor incerteza e manter supervisão humana~\cite{albahri2024trustworthy,nist2023airmf}. Redes modernas são superconfiantes e se beneficiam de temperature scaling~\cite{guo2017calibration}; a classificação seletiva~\cite{geifman2017selective} e o aprendizado de delegação~\cite{madras2018defer} formalizam quando um modelo deve passar um caso a um humano. Combinamos essas ideias dentro de um GD, e não no nível de um classificador isolado.
+
+\section{Arquitetura do Gêmeo Situacional}
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+ box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, inner sep=3pt, fill=white},
+ arr/.style={-{Latex[length=1.8mm]}, semithick}]
+\node[box, fill=gray!10, text width=27mm] (cit) at (0,0.9) {Cidadãos: PWA com\\fila offline e sincronização};
+\node[box, fill=gray!10, text width=27mm] (sens) at (0,-0.9) {Sensores abertos: cota do rio,\\chuva, focos de calor};
+\node[box, text width=30mm] (ai) at (4.1,0.9) {Classificadores calibrados de\\texto e imagem, fusão PoE};
+\node[box, text width=30mm] (ctx) at (4.1,-0.9) {Prior de contexto $\pi_x(e)$\\por célula};
+\node[box, fill=blue!8, text width=38mm, minimum height=27mm] (twin) at (9.4,0) {\textbf{Estado do gêmeo situacional}\\[2pt] crença $b_x(e)$ para cada célula H3 $x$,\\ $e\in\{$inundação, fogo, nada$\}$;\\ decaimento temporal; status;\\ proveniência dos relatos};
+\node[box, text width=28mm] (q) at (14.2,0.9) {Fila de triagem de células\\com $b_x(\neg\text{nada})\ge\tau$};
+\node[box, text width=28mm] (ngsi) at (14.2,-0.9) {Entidades NGSI-LD\\(SituationalTwinCell)};
+\node[box, fill=orange!14, text width=28mm] (op) at (14.2,-2.6) {Operador:\\valida ou rejeita};
+\draw[arr] (cit) -- node[above, font=\scriptsize]{relatos} (ai);
+\draw[arr] (sens) -- node[above, font=\scriptsize]{leituras} (ctx);
+\draw[arr] (ai.east) -- node[above, font=\scriptsize]{$\ell_r$} (ai.east -| twin.west);
+\draw[arr] (ctx.east) -- node[below, font=\scriptsize]{Bayes} (ctx.east -| twin.west);
+\draw[arr] (twin.east |- q.west) -- (q.west);
+\draw[arr] (twin.east |- ngsi.west) -- (ngsi.west);
+\draw[arr] (q.east) -- ++(4mm,0) |- (op.east);
+\draw[arr, dashed] (op.west) -| node[below, pos=0.3, font=\scriptsize]{decisão como observação de alta confiabilidade} (twin.south);
+\end{tikzpicture}
+\caption{Gêmeo situacional proposto. Evidências cidadãs, contexto de sensores e decisões do operador sincronizam uma crença por célula; o operador faz parte do laço do gêmeo, e não apenas consome suas saídas.}
+\label{fig:arch}
+\end{figure*}
+
+A Fig.~\ref{fig:arch} resume a arquitetura. A \emph{entidade física} é a área urbana, discretizada em células H3 de resolução 8 ($\approx$0,7\,km$^2$), junto com os eventos que nela ocorrem. Para cada célula $x$, a \emph{entidade virtual} armazena uma crença $b_x(e)$ sobre as famílias de eventos $e\in\{\textsc{inundação},\textsc{fogo},\textsc{nada}\}$, um prior de contexto $\pi_x(e)$, um status de verificação (não verificada, confirmada, rejeitada) e a proveniência de cada relato anexado. Os componentes desse protótipo são reutilizados sem alteração como fontes de dados: a PWA offline-first fornece relatos com carimbo de tempo do dispositivo e GPS, e o serviço de IA fornece as saídas e as versões dos modelos.
+
+\textbf{Priors de contexto.} Sensores abertos atuam como priors, não como verdade de campo. Para células ribeirinhas, $\pi_x(\textsc{inundação})=0{,}01+0{,}6\,\sigma\big((h_t-\hat\theta_x)/0{,}08\big)$, em que $h_t$ é a cota do Rio Negro e $\hat\theta_x$ uma estimativa (imperfeita) da cota a partir da qual a célula alaga; células sujeitas a alagamentos recebem $\pi_x(\textsc{inundação})\ge0{,}15$ por seis horas após chuva intensa; um foco de calor de satélite eleva $\pi_x(\textsc{fogo})$ para 0,3 por quatro horas. Quando o prior muda, a crença é rebaseada pela regra de Bayes, $b_x\propto b_x\,\pi^{\text{novo}}_x/\pi^{\text{antigo}}_x$.
+
+\textbf{Evidência cidadã.} Um relato $r$ na célula $x$ contribui com uma verossimilhança $\ell_r(e)$ obtida pela fusão da Seção~\ref{sec:fusion}. Como relatos podem estar errados ou ser maliciosos, a atualização é atenuada por um expoente de confiabilidade $\rho$: $b_x\propto b_x\,\ell_r^{\rho}$ com $\rho=0{,}6$; o erro de GPS é modelado atualizando também o primeiro anel H3 com expoente $0{,}25\rho$.
+
+\textbf{Dinâmica temporal.} Sem novas evidências, crenças não verificadas relaxam em direção ao prior com meia-vida de 3\,h, $b_x\leftarrow\lambda b_x+(1-\lambda)\pi_x$, de modo que relatos antigos não mantêm uma célula em alarme indefinidamente.
+
+\textbf{Humano no laço.} O operador não é apenas consumidor do gêmeo, mas um de seus sensores. Uma validação é uma observação com confiabilidade 0,97 que leva $b_x$ à família confirmada (ou a \textsc{nada}, em caso de rejeição) e define o status da célula. Relatos que depois caem em uma célula confirmada são anexados a ela sem nova validação, e células rejeitadas são reabertas após 2\,h. Os operadores veem uma fila de \emph{células} com $b_x(\neg\textsc{nada})\ge\tau$ ($\tau=0{,}5$), ordenadas pela crença; células abaixo de $\tau$ continuam visíveis no mapa, mas são adiadas.
+
+\textbf{Interoperabilidade.} Cada célula é publicada como uma entidade NGSI-LD (\texttt{SituationalTwinCell}) com um polígono GeoProperty e as propriedades \texttt{eventBelief}, \texttt{contextPrior}, \texttt{uncertainty} (entropia normalizada), \texttt{verificationStatus} e \texttt{reportCount}, de modo que o gêmeo possa ser consumido por plataformas de cidades inteligentes baseadas em FIWARE~\cite{etsi2023ngsild}, o equivalente urbano dos modelos de informação usados em GDs industriais.
+
+\section{Evidência Multimodal Calibrada}\label{sec:fusion}
+\textbf{Classificadores.} O modelo de texto é o BERTimbau~\cite{souza2020bertimbau} ajustado em 9 classes (sete categorias COBRADE de inundação e incêndio, mais \textsc{other} e \textsc{insufficient\_info}); o modelo de imagem é o MobileNetV3-Large~\cite{howard2019mobilenetv3} treinado no D-Fire~\cite{venancio2022fire} e em imagens de inundação, com as classes \textsc{flood\_water}, \textsc{fire\_smoke} e \textsc{other}. Ambos são reutilizados do nosso protótipo anterior; este artigo apenas pós-processa suas saídas.
+
+\textbf{Calibração.} Ajustamos uma única temperatura $T$ por log-verossimilhança negativa~\cite{guo2017calibration}. Como os únicos dados textuais realistas são 270 trechos independentes de fontes públicas (30 por classe, nunca usados no treino), usamos validação cruzada em 5 folds: cada texto é calibrado com um $T$ ajustado nos demais folds.
+
+\textbf{Fusão.} As probabilidades do texto são agregadas por família (a massa de \textsc{insufficient\_info} é distribuída uniformemente, logo não traz evidência). Supondo independência condicional das modalidades dado o evento, o posterior é um produto de especialistas~\cite{hinton2002poe}:
+\begin{equation}
+p(e\mid t,v)\propto \frac{p_T(e\mid t)}{\bar p(e)}\,\frac{p_V(e\mid v)}{\bar p(e)}\,\bar p(e),
+\end{equation}
+com $\bar p$ o prior (uniforme) de treino; a ausência de foto contribui com um termo constante. A verossimilhança enviada ao gêmeo é $\ell_r(e)=p(e\mid t,v)/\bar p(e)$, e o prior da célula entra pela atualização do gêmeo. O protótipo de referência, por sua vez, retorna a família comum quando as modalidades concordam, \textsc{conflict} quando discordam e \textsc{partial} nos demais casos.
+
+\section{Configuração Experimental}
+\textbf{Conjunto multimodal pareado.} Ainda não existem relatos reais pareados texto--imagem; por isso, para cada um dos 270 textos sorteamos 20 saídas visuais cuja família de cena corresponde ao texto; 15\% dos textos de evento são pareados com uma cena sem evento para emular \emph{percepções equivocadas} (por exemplo, fumaça de queimada controlada, citada por um bombeiro durante a avaliação do nosso protótipo anterior). As saídas visuais são amostradas da matriz de confusão medida no teste do modelo de imagem (4.305 imagens, acurácia 0,946) e, para os erros, de suas confianças empíricas de erro. As saídas de texto são as saídas reais do modelo. O alvo é a família da cena.
+
+\textbf{Cenário de replay.} Reproduzimos 72\,h sobre 331 células H3 em torno do Centro de Manaus: células ribeirinhas alagam quando a cota crescente do Rio Negro (28,6\,m$\to$29,9\,m, a faixa da cheia recorde de 2021) ultrapassa um limiar por célula; uma tempestade de 3\,h provoca alagamentos em 14 células do interior; dez incêndios de 1 a 4\,h começam em horários aleatórios, metade detectada por satélite com até 3\,h de atraso. Células ativas emitem relatos a 1,2\,h$^{-1}$ (no máximo 12 por evento) e a cidade emite 3\,h$^{-1}$ relatos falsos ou irrelevantes (50\% irrelevantes, 25\% insuficientes, 25\% percepções equivocadas). Cada relato reutiliza uma saída real de texto (e, com probabilidade 0,85, uma saída de foto amostrada), tem erro de GPS de 250\,m e, com probabilidade 0,3, atraso offline com média de 45\,min. Um ou dois operadores gastam 5\,min por validação e decidem corretamente com probabilidade 0,95. A estimativa cota--alagamento tem ruído de 5\,cm. Comparamos três políticas de triagem: \emph{FIFO} (referência: todo relato em ordem de chegada), \emph{confiança} (relatos ordenados pela maior confiança bruta de evento) e \emph{gêmeo} (células ordenadas pela crença), além de ablações sem priors de contexto, sem retorno do operador e com texto não calibrado. Os resultados são médias de 10 sementes aleatórias.
+
+\section{Resultados}
+\begin{table}[t]
+\centering
+\caption{Calibração do texto em 270 textos independentes (temperatura por validação cruzada em 5 folds, $T\approx1{,}47$).}
+\label{tab:cal}
+\begin{tabular}{lcccccc}
+\toprule
+ & Acur. & ECE & NLL & Brier & AURC & Err$_{>0,9}$ \\
+\midrule
+Bruto & 0,796 & 0,096 & 0,869 & 0,329 & 0,061 & 20 \\
+Calibrado & 0,796 & \textbf{0,050} & \textbf{0,769} & \textbf{0,312} & 0,062 & \textbf{4} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/text_calibration_pt.pdf}
+\caption{Modelo de texto: diagrama de confiabilidade (esquerda) e curva risco--cobertura (direita) antes e depois do temperature scaling.}
+\label{fig:cal}
+\end{figure}
+
+\textbf{Calibração.} O modelo de texto é superconfiante ($T\approx1{,}47$ em todos os folds). O temperature scaling reduz o ECE pela metade e corta os erros com confiança acima de 0,9 de 20 para 4 (Tabela~\ref{tab:cal}, Fig.~\ref{fig:cal}); a confiança máxima média nos textos \textsc{insufficient\_info}, a classe que o modelo mais erra (revocação de 0,10), cai de 0,75 para 0,63. As métricas baseadas em ordenação (AURC, risco seletivo de 0,12 com 80\% de cobertura) não mudam, como esperado para uma transformação monotônica: a calibração não torna o classificador melhor, torna sua confiança utilizável como evidência.
+
+\begin{table}[t]
+\centering
+\caption{Fusão por família em 5.400 casos pareados (alvo: família da cena).}
+\label{tab:fusion}
+\begin{tabular}{lcccc}
+\toprule
+ & Cober. & Acur. & Macro-F1 & ECE \\
+\midrule
+Só texto (calibrado) & 1,00 & 0,771 & 0,725 & 0,119 \\
+Só imagem & 1,00 & 0,942 & 0,940 & 0,026 \\
+Fusão por regras (referência) & 0,74 & 0,994$^\dagger$ & -- & -- \\
+PoE, texto bruto & 1,00 & 0,869 & 0,850 & 0,082 \\
+PoE, texto calibrado & 1,00 & \textbf{0,926} & \textbf{0,918} & \textbf{0,014} \\
+\bottomrule
+\multicolumn{5}{l}{\footnotesize $^\dagger$nos 74\% de casos decididos; 0,735 contando abstenções como erro.}
+\end{tabular}
+\end{table}
+
+\textbf{Fusão.} A Tabela~\ref{tab:fusion} mostra que a política por regras é precisa, mas se abstém em 26\% dos casos, incluindo 96\% das percepções equivocadas. A fusão por produto de especialistas sempre retorna um posterior; com as probabilidades brutas do texto, porém, o especialista textual superconfiante domina e a acurácia fica em 0,869, enquanto calibrar o texto antes eleva a acurácia para 0,926 e produz a saída mais bem calibrada (ECE 0,014). A calibração também mais que dobra a fração de percepções equivocadas resolvidas corretamente (0,26$\to$0,61). A imagem sozinha é um pouco mais precisa aqui porque o alvo é definido pela cena, mas 15\% dos relatos não têm foto, e só o posterior fundido é bem calibrado o suficiente para ser acumulado entre relatos no gêmeo.
+
+\begin{table}[t]
+\centering
+\caption{Replay de 72~h em Manaus (123 eventos, $\approx$1.420 relatos; média de 10 sementes). Conf.: eventos confirmados; $\le$60: confirmados em até 60\,min (todos / eventos curtos de alagamento e incêndio); Val./ev.: validações por evento confirmado; Red.: validações redundantes; Fila: relatos nunca revisados.}
+\label{tab:replay}
+\setlength{\tabcolsep}{2.5pt}\footnotesize
+\begin{tabular}{llcccccc}
+\toprule
+Op. & Política & Conf. & TTC$_{50}$ & $\le$60 (todos/curtos) & Val./ev. & Red. & Fila \\
+\midrule
+\multirow{3}{*}{1} & FIFO & 0,42 & 871 & 0,04 / 0,08 & 13,9 & 0,66 & 709 \\
+ & Confiança & 0,94 & 28,6 & 0,77 / 0,48 & 6,2 & 0,69 & 709 \\
+ & Twin (ours) & \textbf{0,97} & \textbf{18,6} & \textbf{0,83} / \textbf{0,59} & \textbf{3,4} & \textbf{0} & \textbf{0} \\
+\midrule
+\multirow{3}{*}{2} & FIFO & 0,89 & 217 & 0,14 / 0,31 & 12,3 & 0,75 & 71 \\
+ & Confiança & \textbf{0,98} & 18,2 & \textbf{0,92} / \textbf{0,68} & 11,2 & 0,77 & 71 \\
+ & Twin (ours) & 0,97 & \textbf{15,9} & 0,85 / 0,65 & \textbf{4,0} & \textbf{0} & \textbf{0} \\
+\midrule
+\multicolumn{8}{l}{\emph{Ablações (1 operador)}}\\
+ & sem contexto & 0,95 & 22,4 & 0,81 / 0,53 & 3,5 & 0 & 0 \\
+ & sem retorno & 0,97 & 19,3 & 0,82 / 0,59 & 3,7 & 0 & 0 \\
+ & texto bruto & 0,97 & 19,0 & 0,83 / 0,62 & 3,6 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/time_to_confirmation_pt.pdf}
+\caption{Fração de eventos confirmados por um operador em função do tempo desde o início do evento (todas as sementes agregadas).}
+\label{fig:ttc}
+\end{figure}
+
+\textbf{Replay.} A Tabela~\ref{tab:replay} e a Fig.~\ref{fig:ttc} resumem o replay. Com um único operador, o fluxo de relatos ($\approx$20\,h$^{-1}$) excede a capacidade (12\,h$^{-1}$): o fluxo FIFO do protótipo de referência colapsa (42\% dos eventos confirmados, mediana de 14,5\,h), e ordenar os relatos por confiança ajuda (94\%), mas gasta 69\% das validações em eventos já confirmados e deixa $\approx$709 relatos sem revisão. Validar células do gêmeo confirma 97\% dos eventos com mediana de 18,6\,min, exige 3,4 validações por evento confirmado em vez de 6,2 e nunca acumula fila. Com dois operadores, a fila por confiança alcança a demanda e confirma um pouco mais de eventos em até uma hora (0,92 contra 0,85), mas com 2,8 vezes o esforço dos operadores (1.350 contra 474 validações), 77\% delas redundantes; o gêmeo mantém o menor tempo mediano até a confirmação. O custo da triagem por célula é que cerca de metade de suas validações vai para células alimentadas por relatos falsos ou mal localizados, que o operador rejeita; isso é aceitável porque o gêmeo deixa capacidade ociosa. A crença do gêmeo discrimina as células realmente ativas com AUROC de 0,994.
+
+\textbf{Ablações.} Remover o contexto dos sensores aumenta em 20\% o tempo mediano até a confirmação (18,6$\to$22,4\,min) e reduz a AUROC para 0,983, principalmente por causa das cheias ribeirinhas antecipadas pela cota do rio. Ignorar o retorno do operador (apenas mudança de status) custa de 10\% a 15\% mais validações, pois células rejeitadas mantêm crença alta e voltam à fila mais cedo. Usar texto não calibrado empurra mais células acima do limiar: capta um pouco mais de eventos curtos (0,62 contra 0,59 em até 1\,h) ao custo de 8\% a 9\% mais validações, ou seja, a calibração desloca o gêmeo para menos alarmes falsos, e não para mais detecções; $\tau$ pode ser ajustado para escolher o ponto de operação.
+
+\section{Discussão e Limitações}
+Os resultados sustentam três escolhas de projeto para GDs centrados no humano em cidades com poucos dados. Primeiro, as saídas de IA devem entrar no gêmeo como \emph{evidência calibrada}, não como decisões; sem calibração, o especialista mais confiante domina. Segundo, a atenção do operador é o recurso escasso, e representar o estado da cidade (em vez de uma lista de relatos) é o que permite absorver evidência duplicada. Terceiro, as decisões do operador são observações informativas que devem atualizar o gêmeo, e não apenas encerrar chamados. O estudo tem limitações claras: o replay é semi-sintético (saídas reais de texto, saídas visuais amostradas, geometria dos eventos e processo de relatos sintéticos); o conjunto pareado supõe independência condicional das modalidades; o conjunto de calibração textual tem apenas 270 amostras balanceadas; e ainda não foi feito um estudo com operadores. Como trabalhos futuros estão um piloto com operadores da Defesa Civil e do Corpo de Bombeiros medindo carga de trabalho e confiança, relatos pareados reais vindos de implantações em campo e confiabilidade aprendida por relator.
+
+\section{Conclusão}
+A abordagem proposta transforma um protótipo de registro cidadão em um gêmeo digital situacional no qual sensores, IA multimodal calibrada e operadores humanos sincronizam em conjunto um estado probabilístico da cidade. Calibrar o classificador de relatos e fundir as modalidades como produto de especialistas elimina as abstenções e gera evidência bem calibrada, e validar células do gêmeo em vez de relatos aproveita melhor o tempo escasso dos operadores em um replay de Manaus. O estado do gêmeo é exposto via NGSI-LD, abrindo caminho para a integração com plataformas de cidades inteligentes.
+
+\section*{Agradecimentos}
+Este trabalho foi apoiado pela Universidade Federal do Amazonas (UFAM).
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}
