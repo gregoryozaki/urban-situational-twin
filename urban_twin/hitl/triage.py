@@ -1,0 +1,213 @@
+"""Discrete-time replay of operator triage under limited human capacity.
+
+Policies
+  fifo        baseline: every report is validated in arrival order.
+  confidence  reports ranked by the highest raw event confidence (text or image).
+  twin        proposed twin: operators validate *cells* ranked by twin event belief; reports that
+              fall in an already-verified cell are attached without a new validation, and cells
+              below the deferral threshold are not pushed to the queue.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from urban_twin import FAMILIES
+from urban_twin.ai.fusion import fuse
+from urban_twin.sim.scenario import Scenario
+from urban_twin.twin.state import SituationalTwin, TwinConfig
+
+FAM_IDX = {f: i for i, f in enumerate(FAMILIES)}
+
+
+@dataclass
+class TriageConfig:
+    operators: int = 2
+    service_min: float = 5.0
+    operator_accuracy: float = 0.95
+    defer_threshold: float = 0.50
+    reopen_after_min: float = 120.0
+    context_period_min: float = 10.0
+    use_context: bool = True
+    use_feedback: bool = True
+    stage_noise_m: float = 0.05
+
+
+def _sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+
+def run(
+    sc: Scenario,
+    policy: str,
+    text_fam: np.ndarray,
+    rng: np.random.Generator,
+    cfg: TriageConfig | None = None,
+    twin_cfg: TwinConfig | None = None,
+) -> dict:
+    cfg = cfg or TriageConfig()
+    H = sc.cfg.horizon_min
+    reports = sc.reports
+    busy_until = np.zeros(cfg.operators)
+    confirmed_at: dict[int, float] = {}
+    validations = wasted = redundant = 0
+    pending: list[int] = []  # report indices (report-level policies)
+    next_r = 0
+    by_id = {r.rid: r for r in reports}
+
+    twin = None
+    thr_est = {}
+    if policy == "twin":
+        twin = SituationalTwin(sc.cells, twin_cfg or TwinConfig(resolution=sc.cfg.resolution))
+        thr_est = {c: thr + rng.normal(0, cfg.stage_noise_m) for c, thr in sc.riverside.items()}
+        reopen_at: dict[str, float] = {}
+        brier_acc, auroc_samples = [], []
+
+    def operator_verdict(has_event: bool) -> bool:
+        return has_event if rng.random() < cfg.operator_accuracy else not has_event
+
+    for t in np.arange(0, H, 1.0):
+        truth = sc.truth(t)
+        # ---------- arrivals -------------------------------------------------
+        while next_r < len(reports) and reports[next_r].t_arrival <= t:
+            r = reports[next_r]
+            if policy == "twin":
+                lik_t = text_fam[r.text_idx]
+                lik_v = None
+                if r.visual_probs is not None:
+                    lik_v = r.visual_probs  # FLOOD_WATER, FIRE_SMOKE, OTHER == FLOOD, FIRE, NONE
+                lik = fuse(np.full(3, 1 / 3), lik_t, lik_v)
+                twin.ingest_report(r.rid, r.lat, r.lon, t, lik * 3)
+            else:
+                pending.append(next_r)
+            next_r += 1
+
+        # ---------- context (sensor) priors -------------------------------------
+        if policy == "twin" and cfg.use_context and t % cfg.context_period_min == 0:
+            stage, rain = sc.stage(t), max(sc.rain(t - d) for d in (0, 120, 240, 360))
+            for c in sc.cells:
+                pf, pr = 0.01, 0.01
+                if c in thr_est:
+                    pf = 0.01 + 0.6 * _sigmoid((stage - thr_est[c]) / 0.08)
+                if c in sc.flash_prone and rain:
+                    pf = max(pf, 0.15)
+                pr_hot = any(ht <= t <= ht + 240 and hc == c for ht, hc in sc.hotspots)
+                if pr_hot:
+                    pr = 0.3
+                twin.set_context_prior(c, np.array([pf, pr, max(1 - pf - pr, 0.05)]))
+
+        if policy == "twin":
+            twin.advance(t)
+            for c, ta in list(reopen_at.items()):
+                if t >= ta:
+                    twin.reopen(c)
+                    del reopen_at[c]
+            if t % 30 == 0:
+                y = np.array([1.0 if c in truth else 0.0 for c in sc.cells])
+                p = np.array([twin.cells[c].event_prob for c in sc.cells])
+                brier_acc.append(np.mean((p - y) ** 2))
+                auroc_samples.append((p, y))
+
+        # ---------- operators ------------------------------------------------
+        for k in range(cfg.operators):
+            if busy_until[k] > t:
+                continue
+            if policy == "twin":
+                cand = [
+                    s for s in twin.cells.values()
+                    if s.status == "UNVERIFIED" and s.n_reports > 0 and s.event_prob >= cfg.defer_threshold
+                ]
+                if not cand:
+                    continue
+                st = max(cand, key=lambda s: s.event_prob)
+                # The operator inspects the reports attached to the cell (photo, text, pin) and,
+                # if they show a real ongoing event, confirms it at its true location.
+                live = {
+                    by_id[rid].event_idx for rid in st.report_ids
+                    if by_id[rid].event_idx is not None and sc.events[by_id[rid].event_idx].t_start <= t < sc.events[by_id[rid].event_idx].t_end
+                }
+                has_ev = bool(live) or st.cell in truth
+                validations += 1
+                wasted += not has_ev
+                busy_until[k] = t + cfg.service_min
+                if operator_verdict(has_ev):
+                    if has_ev:
+                        for i, e in enumerate(sc.events):
+                            if (i in live or (e.cell == st.cell and e.t_start <= t < e.t_end)) and i not in confirmed_at:
+                                confirmed_at[i] = t + cfg.service_min
+                        targets = {sc.events[i].cell: sc.events[i].family for i in live}
+                        if st.cell in truth:
+                            targets[st.cell] = truth[st.cell]
+                        else:  # reports were mis-located (GPS noise): the operator moves them
+                            st.report_ids, st.n_reports, st.belief = [], 0, st.prior.copy()
+                        for c, f in targets.items():
+                            if cfg.use_feedback:
+                                twin.operator_decision(c, t, f)
+                            else:
+                                twin.cells[c].status = "CONFIRMED"
+                    else:
+                        if cfg.use_feedback:
+                            twin.operator_decision(st.cell, t, None)
+                        else:
+                            st.status = "REJECTED"
+                        reopen_at[st.cell] = t + cfg.reopen_after_min
+                else:  # operator error
+                    if has_ev:
+                        st.status = "REJECTED"
+                        reopen_at[st.cell] = t + cfg.reopen_after_min
+                    else:
+                        st.status = "CONFIRMED"
+                        reopen_at[st.cell] = t + cfg.reopen_after_min
+            else:
+                if not pending:
+                    continue
+                if policy == "fifo":
+                    idx = pending.pop(0)
+                else:
+                    def score(i):
+                        r = reports[i]
+                        s = 1 - text_fam[r.text_idx][FAM_IDX["NONE"]]
+                        if r.visual_probs is not None:
+                            s = max(s, 1 - r.visual_probs[2])
+                        return s
+                    j = max(range(len(pending)), key=lambda j: score(pending[j]))
+                    idx = pending.pop(j)
+                r = reports[idx]
+                ev = r.event_idx
+                has_ev = ev is not None and sc.events[ev].t_end > t
+                validations += 1
+                busy_until[k] = t + cfg.service_min
+                if not has_ev:
+                    wasted += 1
+                elif ev in confirmed_at:
+                    redundant += 1
+                elif operator_verdict(True):
+                    confirmed_at[ev] = t + cfg.service_min
+
+    ttc = np.array([confirmed_at[i] - sc.events[i].t_start for i in confirmed_at])
+    n_ev = len(sc.events)
+    short = [i for i, e in enumerate(sc.events) if e.kind != "riverside"]
+    out = {
+        "policy": policy,
+        "events": n_ev,
+        "reports": len(reports),
+        "confirmed_frac": len(confirmed_at) / n_ev,
+        "confirmed_short_frac": float(np.mean([i in confirmed_at for i in short])) if short else np.nan,
+        "ttc_median_min": float(np.median(ttc)) if len(ttc) else np.nan,
+        "within_60_frac": float(np.mean([(i in confirmed_at and confirmed_at[i] - sc.events[i].t_start <= 60) for i in range(n_ev)])),
+        "within_60_short_frac": float(np.mean([(i in confirmed_at and confirmed_at[i] - sc.events[i].t_start <= 60) for i in short])),
+        "validations": validations,
+        "wasted_frac": wasted / max(validations, 1),
+        "redundant_frac": redundant / max(validations, 1),
+        "backlog_end": len(pending),
+    }
+    if policy == "twin":
+        from sklearn.metrics import roc_auc_score
+        P = np.concatenate([p for p, _ in auroc_samples])
+        Y = np.concatenate([y for _, y in auroc_samples])
+        out["twin_brier"] = float(np.mean(brier_acc))
+        out["twin_auroc"] = float(roc_auc_score(Y, P))
+    out["ttc_all_min"] = [float(confirmed_at[i] - sc.events[i].t_start) if i in confirmed_at else None for i in range(n_ev)]
+    return out
