@@ -1,0 +1,17 @@
+[project]
+name = "urban_twin"
+version = "0.1.0"
+description = "Human-in-the-loop situational digital twin for urban flood and fire monitoring"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.ruff]
+line-length = 180
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E731"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
