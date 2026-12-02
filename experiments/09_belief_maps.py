@@ -1,6 +1,7 @@
 """Value of the twin belief beyond triage: compare it with naive per-cell maps
 (decayed report count, decayed max raw confidence) and measure early warning
-before the first report (1 operator, N seeds)."""
+before the first report (1 operator, N seeds).
+Run with PYTHONHASHSEED=0 for bit-exact results (set iteration order)."""
 
 import sys
 from multiprocessing import Pool
