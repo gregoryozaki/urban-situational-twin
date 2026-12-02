@@ -47,6 +47,20 @@ def main() -> None:
         out[name]["insufficient_mean_maxconf"] = float(p[m].max(1).mean())
         out[name]["others_mean_maxconf"] = float(p[~m].max(1).mean())
     out["temperatures"] = temps
+    rng = np.random.default_rng(0)
+    for name, p in (("raw", raw), ("calibrated", cal)):
+        boots = []
+        for _ in range(2000):
+            idx = rng.integers(0, len(y), len(y))
+            boots.append(ece(p[idx], y[idx]))
+        out[name]["ece_ci95"] = [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))]
+    rng = np.random.default_rng(1)
+    diffs = []
+    for _ in range(2000):
+        idx = rng.integers(0, len(y), len(y))
+        diffs.append(ece(raw[idx], y[idx]) - ece(cal[idx], y[idx]))
+    out["ece_reduction_ci95"] = [float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))]
+    out["n_bins"] = 10
     (RES / "text_calibration.json").write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))
 
