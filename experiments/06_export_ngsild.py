@@ -3,8 +3,8 @@
 import json
 
 import numpy as np
-
 from common import RES, load_text, visual_model
+
 from urban_twin.ai.fusion import fuse
 from urban_twin.interop.ngsild import cell_to_entity
 from urban_twin.sim.scenario import build
