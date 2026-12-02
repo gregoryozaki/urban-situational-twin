@@ -24,7 +24,34 @@
       "brier": 0.1923432348341431,
       "misperception_acc": 0.26356589147286824,
       "no_photo_acc_if_text_only": 0.7731481481481481
-    }
+    },
+    "mean_fusion": {
+      "accuracy": 0.8746296296296296,
+      "macro_f1": 0.8567413148471937,
+      "ece": 0.045160972020268274,
+      "brier": 0.13802547050186836,
+      "misperception_acc": 0.29147286821705426,
+      "no_photo_acc_if_text_only": 0.7731481481481481
+    },
+    "max_confidence_fusion": {
+      "accuracy": 0.8762962962962964,
+      "macro_f1": 0.8589411686999361,
+      "ece": 0.10620003115751689,
+      "brier": 0.24174741816286155,
+      "misperception_acc": 0.30697674418604654,
+      "no_photo_acc_if_text_only": 0.7731481481481481
+    },
+    "img_wrong_frac": 0.058333333333333334,
+    "acc_when_image_wrong": {
+      "image": 0.0,
+      "poe": 0.7015873015873015,
+      "mean": 0.6857142857142857
+    },
+    "acc_when_text_wrong": {
+      "text": 0.0,
+      "poe": 0.4620408163265306
+    },
+    "acc_when_both_wrong_poe": 0.0
   },
   "rule_fusion": {
     "coverage": 0.7398148148148148,
@@ -58,6 +85,33 @@
       "brier": 0.10072817251630961,
       "misperception_acc": 0.6124031007751938,
       "no_photo_acc_if_text_only": 0.7711111111111111
-    }
+    },
+    "mean_fusion": {
+      "accuracy": 0.937037037037037,
+      "macro_f1": 0.9322005947412405,
+      "ece": 0.12251548934109545,
+      "brier": 0.13616314246513497,
+      "misperception_acc": 0.710077519379845,
+      "no_photo_acc_if_text_only": 0.7711111111111111
+    },
+    "max_confidence_fusion": {
+      "accuracy": 0.9435185185185185,
+      "macro_f1": 0.9398600038288122,
+      "ece": 0.02180162600192154,
+      "brier": 0.10657191818586015,
+      "misperception_acc": 0.7612403100775194,
+      "no_photo_acc_if_text_only": 0.7711111111111111
+    },
+    "img_wrong_frac": 0.058333333333333334,
+    "acc_when_image_wrong": {
+      "image": 0.0,
+      "poe": 0.5492063492063493,
+      "mean": 0.526984126984127
+    },
+    "acc_when_text_wrong": {
+      "text": 0.0,
+      "poe": 0.7516181229773463
+    },
+    "acc_when_both_wrong_poe": 0.0
   }
 }
