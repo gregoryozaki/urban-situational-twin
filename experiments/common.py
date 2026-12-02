@@ -12,7 +12,9 @@ RES = ROOT / "results"
 VIS = ROOT / "data" / "visual"
 
 
-INDUCED_TEXT_PRIOR = np.array([3 / 9 + 1 / 27, 4 / 9 + 1 / 27, 1 / 9 + 1 / 27])  # FLOOD, FIRE, NONE
+# family prior induced by nine balanced classes when INSUFFICIENT_INFO is spread in proportion to it:
+# pi = (3, 4, 1)/9 + pi/9  =>  pi = (3, 4, 1)/8   (FLOOD, FIRE, NONE)
+INDUCED_TEXT_PRIOR = np.array([3, 4, 1]) / 8
 
 
 def load_text(calibrated: bool = True):
@@ -23,7 +25,7 @@ def load_text(calibrated: bool = True):
     if calibrated and os.environ.get("TEXT_PRIOR", "uniform") == "induced":
         # turn the text posterior into a likelihood by dividing by the family prior induced
         # by nine balanced classes; fuse() then divides by a uniform prior, which cancels.
-        fam = fam / INDUCED_TEXT_PRIOR
+        fam = text_family_probs(p, labels, spread=INDUCED_TEXT_PRIOR) / INDUCED_TEXT_PRIOR
         fam = fam / fam.sum(axis=1, keepdims=True)
     true = [labels[i] for i in d["y"]]
     pools = {
