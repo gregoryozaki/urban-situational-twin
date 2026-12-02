@@ -59,20 +59,21 @@ def fig_ttc():
     df = pd.read_csv(RES / "replay_runs.csv")
     fig, axes = plt.subplots(1, 2, figsize=(3.5, 1.75), sharey=True)
     for ax, ops in zip(axes, (1, 2)):
-        for v in ("fifo", "confidence", "cluster", "twin"):
+        for v in ("fifo", "confidence", "twin", "cluster"):
             sub = df[(df.operators == ops) & (df.variant == v)]
             ttc = []
             for js in sub.ttc_json:
                 ttc += [np.inf if x is None else x for x in json.loads(js)]
             ttc = np.sort(np.array(ttc))
             grid = np.linspace(0, 240, 241)
-            ax.plot(grid, [(ttc <= g).mean() for g in grid], color=C[v], lw=1.2, label={"fifo": "FIFO", "confidence": "confidence", "cluster": "cell dedup.", "twin": "twin (ours)"}[v])
+            ax.plot(grid, [(ttc <= g).mean() for g in grid], color=C[v], lw=1.2, ls="--" if v == "cluster" else "-", label={"fifo": "FIFO", "confidence": "confidence", "cluster": "cell dedup.", "twin": "twin (ours)"}[v])
         ax.set_title(f"{ops} operator{'s' if ops > 1 else ''}", fontsize=8)
         ax.set_xlim(0, 240)
     axes[0].set_ylabel("events confirmed")
     fig.supxlabel("minutes since event onset", fontsize=8)
-    axes[0].legend(frameon=False, fontsize=6, loc="lower right")
-    fig.tight_layout(pad=0.3)
+    h, lab = axes[0].get_legend_handles_labels()
+    fig.legend(h, lab, frameon=False, fontsize=6, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0), handlelength=1.6, columnspacing=1.0)
+    fig.tight_layout(pad=0.3, rect=(0, 0, 1, 0.88))
     fig.savefig(FIG / "time_to_confirmation.pdf")
     fig.savefig(PAPER_FIG / "time_to_confirmation.pdf")
 
