@@ -27,13 +27,18 @@ TEXT_TO_FAMILY = {
 VISUAL_TO_FAMILY = {"FLOOD_WATER": "FLOOD", "FIRE_SMOKE": "FIRE", "OTHER": "NONE"}
 
 
-def text_family_probs(probs: np.ndarray, labels: list[str]) -> np.ndarray:
-    """Collapse 9-class text probabilities to families; INSUFFICIENT_INFO mass is spread uniformly."""
+def text_family_probs(probs: np.ndarray, labels: list[str], spread: np.ndarray | None = None) -> np.ndarray:
+    """Collapse 9-class text probabilities to families.
+
+    INSUFFICIENT_INFO mass is spread over the families in proportion to ``spread`` (uniform by
+    default). Spreading it in proportion to the prior that the posterior is later divided by keeps
+    such reports neutral (likelihood ratio 1)."""
     out = np.zeros((probs.shape[0], len(FAMILIES)))
     for j, lab in enumerate(labels):
         fam = TEXT_TO_FAMILY[lab]
         if fam is None:
-            out += probs[:, [j]] / len(FAMILIES)
+            w = np.full(len(FAMILIES), 1 / len(FAMILIES)) if spread is None else np.asarray(spread)
+            out += probs[:, [j]] * w
         else:
             out[:, FAMILIES.index(fam)] += probs[:, j]
     return out

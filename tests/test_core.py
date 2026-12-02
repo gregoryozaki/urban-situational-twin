@@ -65,3 +65,14 @@ def test_operator_feedback_and_ngsild():
     ent = cell_to_entity(st)
     assert ent["type"] == "SituationalTwinCell" and ent["verificationStatus"]["value"] == "CONFIRMED"
     assert ent["location"]["value"]["type"] == "Polygon"
+
+
+def test_insufficient_info_is_neutral_under_induced_prior():
+    from urban_twin.ai.fusion import TEXT_TO_FAMILY, text_family_probs
+
+    labels = list(TEXT_TO_FAMILY)
+    p = np.zeros((1, len(labels)))
+    p[0, labels.index("INSUFFICIENT_INFO")] = 1.0
+    pi = np.array([3, 4, 1]) / 8
+    lik = text_family_probs(p, labels, spread=pi) / pi
+    assert np.allclose(lik, lik[0, 0])
