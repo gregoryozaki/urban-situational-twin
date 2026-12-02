@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -11,11 +12,19 @@ RES = ROOT / "results"
 VIS = ROOT / "data" / "visual"
 
 
+INDUCED_TEXT_PRIOR = np.array([3 / 9 + 1 / 27, 4 / 9 + 1 / 27, 1 / 9 + 1 / 27])  # FLOOD, FIRE, NONE
+
+
 def load_text(calibrated: bool = True):
     d = np.load(RES / "text_probs_crossfit.npz")
     labels = list(d["labels"])
     p = d["cal"] if calibrated else d["raw"]
     fam = text_family_probs(p, labels)
+    if calibrated and os.environ.get("TEXT_PRIOR", "uniform") == "induced":
+        # turn the text posterior into a likelihood by dividing by the family prior induced
+        # by nine balanced classes; fuse() then divides by a uniform prior, which cancels.
+        fam = fam / INDUCED_TEXT_PRIOR
+        fam = fam / fam.sum(axis=1, keepdims=True)
     true = [labels[i] for i in d["y"]]
     pools = {
         "FLOOD": np.array([i for i, l in enumerate(true) if TEXT_TO_FAMILY[l] == "FLOOD"]),
