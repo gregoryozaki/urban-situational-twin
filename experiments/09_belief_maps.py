@@ -22,7 +22,7 @@ def one(args):
     fam_raw, _, _ = load_text(False)
     sc = build(seed, pools, visual_model())
     fam = fam_raw if name == "twin-raw-text" else fam_cal
-    cfg = TriageConfig(use_context=name != "twin-no-context")
+    cfg = TriageConfig(use_context=name != "twin-no-context", stage_noise_m=0.25 if name == "twin-noisy-stage" else 0.05)
     r = run(sc, "twin", fam, np.random.default_rng(1000 + seed), cfg)
     r.pop("ttc_all_min")
     r.update(variant=name, seed=seed)
@@ -30,7 +30,7 @@ def one(args):
 
 
 if __name__ == "__main__":
-    jobs = [(s, v) for s in range(SEEDS) for v in ("twin", "twin-raw-text", "twin-no-context")]
+    jobs = [(s, v) for s in range(SEEDS) for v in ("twin", "twin-raw-text", "twin-no-context", "twin-noisy-stage")]
     with Pool(4) as p:
         rows = p.map(one, jobs)
     df = pd.DataFrame(rows)
