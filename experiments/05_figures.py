@@ -10,11 +10,11 @@ import numpy as np
 import pandas as pd
 from common import RES
 
-plt.rcParams.update({"font.size": 8, "font.family": "serif", "axes.spines.top": False, "axes.spines.right": False})
+plt.rcParams.update({"font.size": 9, "font.family": "serif", "axes.spines.top": False, "axes.spines.right": False})
 FIG = RES / "figures"
 PAPER_FIG = RES.parent / "paper" / "figures"
 FIG.mkdir(exist_ok=True)
-C = {"raw": "#9a9a9a", "calibrated": "#1f5f99", "fifo": "#9a9a9a", "confidence": "#d08c2b", "twin": "#1f5f99"}
+C = {"raw": "#9a9a9a", "calibrated": "#1f5f99", "fifo": "#9a9a9a", "confidence": "#d08c2b", "twin": "#1f5f99", "cluster": "#5e8c31"}
 
 
 def reliability(ax, p, y, label, color, bins=8):
@@ -32,7 +32,7 @@ def reliability(ax, p, y, label, color, bins=8):
 def fig_calibration():
     d = np.load(RES / "text_probs_crossfit.npz")
     cal = json.loads((RES / "text_calibration.json").read_text())
-    fig, axes = plt.subplots(1, 2, figsize=(3.5, 1.6))
+    fig, axes = plt.subplots(1, 2, figsize=(3.5, 1.75))
     ax = axes[0]
     ax.plot([0, 1], [0, 1], ":", color="k", lw=0.8)
     for k in ("raw", "calibrated"):
@@ -57,16 +57,16 @@ def fig_calibration():
 
 def fig_ttc():
     df = pd.read_csv(RES / "replay_runs.csv")
-    fig, axes = plt.subplots(1, 2, figsize=(3.5, 1.6), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(3.5, 1.75), sharey=True)
     for ax, ops in zip(axes, (1, 2)):
-        for v in ("fifo", "confidence", "twin"):
+        for v in ("fifo", "confidence", "cluster", "twin"):
             sub = df[(df.operators == ops) & (df.variant == v)]
             ttc = []
             for js in sub.ttc_json:
                 ttc += [np.inf if x is None else x for x in json.loads(js)]
             ttc = np.sort(np.array(ttc))
             grid = np.linspace(0, 240, 241)
-            ax.plot(grid, [(ttc <= g).mean() for g in grid], color=C[v], lw=1.2, label={"fifo": "FIFO (baseline)", "confidence": "confidence", "twin": "twin (ours)"}[v])
+            ax.plot(grid, [(ttc <= g).mean() for g in grid], color=C[v], lw=1.2, label={"fifo": "FIFO", "confidence": "confidence", "cluster": "cell dedup.", "twin": "twin (ours)"}[v])
         ax.set_title(f"{ops} operator{'s' if ops > 1 else ''}", fontsize=8)
         ax.set_xlim(0, 240)
     axes[0].set_ylabel("events confirmed")
