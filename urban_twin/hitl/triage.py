@@ -3,6 +3,9 @@
 Policies
   fifo        baseline: every report is validated in arrival order.
   confidence  reports ranked by the highest raw event confidence (text or image).
+  cluster     spatial deduplication baseline: pending reports grouped by H3 cell, cells ranked by
+              their highest raw report confidence; reports in confirmed cells are suppressed.
+              No belief, context priors, decay or feedback (isolates the value of the twin state).
   twin        proposed twin: operators validate *cells* ranked by twin event belief; reports that
               fall in an already-verified cell are attached without a new validation, and cells
               below the deferral threshold are not pushed to the queue.
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import h3
 import numpy as np
 
 from urban_twin import FAMILIES
@@ -33,6 +37,7 @@ class TriageConfig:
     use_context: bool = True
     use_feedback: bool = True
     stage_noise_m: float = 0.05
+    pending_mode: bool = True  # queue cells with unreviewed reports (same mechanics as `cluster`)
 
 
 def _sigmoid(x):
@@ -56,6 +61,16 @@ def run(
     pending: list[int] = []  # report indices (report-level policies)
     next_r = 0
     by_id = {r.rid: r for r in reports}
+    cl_pending: dict[str, list[int]] = {}
+    cl_confirmed: set[str] = set()
+    tw_pending: dict[str, list[str]] = {}
+
+    def raw_score(i):
+        r = reports[i]
+        sc_ = 1 - text_fam[r.text_idx][FAM_IDX["NONE"]]
+        if r.visual_probs is not None:
+            sc_ = max(sc_, 1 - r.visual_probs[2])
+        return sc_
 
     twin = None
     thr_est = {}
@@ -79,7 +94,13 @@ def run(
                 if r.visual_probs is not None:
                     lik_v = r.visual_probs  # FLOOD_WATER, FIRE_SMOKE, OTHER == FLOOD, FIRE, NONE
                 lik = fuse(np.full(3, 1 / 3), lik_t, lik_v)
-                twin.ingest_report(r.rid, r.lat, r.lon, t, lik * 3)
+                cell = twin.ingest_report(r.rid, r.lat, r.lon, t, lik * 3)
+                if cell is not None and twin.cells[cell].status == "UNVERIFIED":
+                    tw_pending.setdefault(cell, []).append(r.rid)
+            elif policy == "cluster":
+                c = h3.latlng_to_cell(r.lat, r.lon, sc.cfg.resolution)
+                if c not in cl_confirmed:
+                    cl_pending.setdefault(c, []).append(next_r)
             else:
                 pending.append(next_r)
             next_r += 1
@@ -115,13 +136,18 @@ def run(
             if busy_until[k] > t:
                 continue
             if policy == "twin":
-                cand = [
-                    s for s in twin.cells.values()
-                    if s.status == "UNVERIFIED" and s.n_reports > 0 and s.event_prob >= cfg.defer_threshold
-                ]
+                if cfg.pending_mode:
+                    cand = [twin.cells[c] for c in tw_pending if twin.cells[c].status == "UNVERIFIED"]
+                else:
+                    cand = [
+                        s for s in twin.cells.values()
+                        if s.status == "UNVERIFIED" and s.n_reports > 0 and s.event_prob >= cfg.defer_threshold
+                    ]
                 if not cand:
                     continue
                 st = max(cand, key=lambda s: s.event_prob)
+                if cfg.pending_mode:
+                    st.report_ids = tw_pending.pop(st.cell)
                 # The operator inspects the reports attached to the cell (photo, text, pin) and,
                 # if they show a real ongoing event, confirms it at its true location.
                 live = {
@@ -152,27 +178,43 @@ def run(
                             twin.operator_decision(st.cell, t, None)
                         else:
                             st.status = "REJECTED"
-                        reopen_at[st.cell] = t + cfg.reopen_after_min
+                        reopen_at[st.cell] = t + (0.0 if cfg.pending_mode else cfg.reopen_after_min)
                 else:  # operator error
                     if has_ev:
                         st.status = "REJECTED"
-                        reopen_at[st.cell] = t + cfg.reopen_after_min
+                        reopen_at[st.cell] = t + (0.0 if cfg.pending_mode else cfg.reopen_after_min)
                     else:
                         st.status = "CONFIRMED"
-                        reopen_at[st.cell] = t + cfg.reopen_after_min
+                        reopen_at[st.cell] = t + (0.0 if cfg.pending_mode else cfg.reopen_after_min)
+            elif policy == "cluster":
+                if not cl_pending:
+                    continue
+                cell = max(cl_pending, key=lambda c: max(raw_score(i) for i in cl_pending[c]))
+                idxs = cl_pending.pop(cell)
+                live = {
+                    reports[i].event_idx for i in idxs
+                    if reports[i].event_idx is not None and sc.events[reports[i].event_idx].t_start <= t < sc.events[reports[i].event_idx].t_end
+                }
+                has_ev = bool(live) or cell in truth
+                validations += 1
+                wasted += not has_ev
+                busy_until[k] = t + cfg.service_min
+                if operator_verdict(has_ev) and has_ev:
+                    for i, e in enumerate(sc.events):
+                        if (i in live or (e.cell == cell and e.t_start <= t < e.t_end)) and i not in confirmed_at:
+                            confirmed_at[i] = t + cfg.service_min
+                    for i in live:
+                        cl_confirmed.add(sc.events[i].cell)
+                        cl_pending.pop(sc.events[i].cell, None)
+                    if cell in truth:
+                        cl_confirmed.add(cell)
             else:
                 if not pending:
                     continue
                 if policy == "fifo":
                     idx = pending.pop(0)
                 else:
-                    def score(i):
-                        r = reports[i]
-                        s = 1 - text_fam[r.text_idx][FAM_IDX["NONE"]]
-                        if r.visual_probs is not None:
-                            s = max(s, 1 - r.visual_probs[2])
-                        return s
-                    j = max(range(len(pending)), key=lambda j: score(pending[j]))
+                    j = max(range(len(pending)), key=lambda j: raw_score(pending[j]))
                     idx = pending.pop(j)
                 r = reports[idx]
                 ev = r.event_idx
@@ -201,7 +243,7 @@ def run(
         "validations": validations,
         "wasted_frac": wasted / max(validations, 1),
         "redundant_frac": redundant / max(validations, 1),
-        "backlog_end": len(pending),
+        "backlog_end": len(pending) + sum(len(v) for v in cl_pending.values()),
     }
     if policy == "twin":
         from sklearn.metrics import roc_auc_score
