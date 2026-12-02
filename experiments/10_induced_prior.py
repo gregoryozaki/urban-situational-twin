@@ -3,8 +3,8 @@
 import importlib.util
 
 import numpy as np
-from sklearn.metrics import f1_score
 from common import load_text, visual_model
+from sklearn.metrics import f1_score
 
 from urban_twin.ai.calibration import brier, ece
 from urban_twin.ai.fusion import FAMILIES, TEXT_TO_FAMILY
