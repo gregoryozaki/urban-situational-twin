@@ -79,6 +79,12 @@ def run(
         thr_est = {c: thr + rng.normal(0, cfg.stage_noise_m) for c, thr in sc.riverside.items()}
         reopen_at: dict[str, float] = {}
         brier_acc, auroc_samples = [], []
+        # passive naive maps (do not affect triage): decayed report count and decayed max raw confidence
+        naive_obs: dict[str, list[tuple[float, float]]] = {}
+        naive_samples = []
+        ev_cells = {e.cell for e in sc.events}
+        first_flag: dict[str, float] = {}
+        first_report: dict[str, float] = {}
 
     def operator_verdict(has_event: bool) -> bool:
         return has_event if rng.random() < cfg.operator_accuracy else not has_event
@@ -97,6 +103,9 @@ def run(
                 cell = twin.ingest_report(r.rid, r.lat, r.lon, t, lik * 3)
                 if cell is not None and twin.cells[cell].status == "UNVERIFIED":
                     tw_pending.setdefault(cell, []).append(r.rid)
+                if cell is not None:
+                    naive_obs.setdefault(cell, []).append((t, raw_score(next_r)))
+                    first_report.setdefault(cell, t)
             elif policy == "cluster":
                 c = h3.latlng_to_cell(r.lat, r.lon, sc.cfg.resolution)
                 if c not in cl_confirmed:
@@ -125,11 +134,21 @@ def run(
                 if t >= ta:
                     twin.reopen(c)
                     del reopen_at[c]
+            for c in ev_cells:
+                if c not in first_flag and twin.cells[c].event_prob >= 0.5:
+                    first_flag[c] = t
             if t % 30 == 0:
                 y = np.array([1.0 if c in truth else 0.0 for c in sc.cells])
                 p = np.array([twin.cells[c].event_prob for c in sc.cells])
                 brier_acc.append(np.mean((p - y) ** 2))
                 auroc_samples.append((p, y))
+                hl = (twin_cfg or TwinConfig()).half_life_min
+                cnt = np.array([sum(0.5 ** ((t - ta) / hl) for ta, _ in naive_obs.get(c, ())) for c in sc.cells])
+                mx = np.array([max((sv * 0.5 ** ((t - ta) / hl) for ta, sv in naive_obs.get(c, ())), default=0.0) for c in sc.cells])
+                silent = np.array([c not in first_report for c in sc.cells])
+                stt = [twin.cells[c].status for c in sc.cells]
+                mxo = np.where([x == "CONFIRMED" for x in stt], 1.0, np.where([x == "REJECTED" for x in stt], 0.0, mx))
+                naive_samples.append((cnt, mx, silent, mxo))
 
         # ---------- operators ------------------------------------------------
         for k in range(cfg.operators):
@@ -251,5 +270,32 @@ def run(
         Y = np.concatenate([y for _, y in auroc_samples])
         out["twin_brier"] = float(np.mean(brier_acc))
         out["twin_auroc"] = float(roc_auc_score(Y, P))
+        C = np.concatenate([a[0] for a in naive_samples])
+        M = np.concatenate([a[1] for a in naive_samples])
+        MO = np.concatenate([a[3] for a in naive_samples])
+        S = np.concatenate([a[2] for a in naive_samples])
+        out["count_auroc"] = float(roc_auc_score(Y, C))
+        out["maxconf_auroc"] = float(roc_auc_score(Y, M))
+        out["maxconf_brier"] = float(np.mean((M - Y) ** 2))
+        out["maxconf_op_auroc"] = float(roc_auc_score(Y, MO))
+        out["maxconf_op_brier"] = float(np.mean((MO - Y) ** 2))
+        from urban_twin.ai.calibration import ece as _ece
+        out["twin_ece"] = float(_ece(np.c_[1 - P, P], Y.astype(int)))
+        out["maxconf_op_ece"] = float(_ece(np.c_[1 - MO, MO], Y.astype(int)))
+        out["twin_brier_all"] = float(np.mean((P - Y) ** 2))
+        # positives in cells that have not received any report yet
+        out["silent_pos_frac"] = float(np.mean(S[Y == 1]))
+        out["twin_recall_silent"] = float(np.mean(P[(Y == 1) & S] >= 0.5)) if np.any((Y == 1) & S) else np.nan
+        out["twin_fpr_silent"] = float(np.mean(P[(Y == 0) & S] >= 0.5))
+        # early warning: event cells flagged (belief >= 0.5) before their first report
+        lead = {}
+        for e in sc.events:
+            if e.cell in first_flag and first_flag[e.cell] >= e.t_start - 60:
+                fr = first_report.get(e.cell, np.inf)
+                lead.setdefault(e.kind, []).append(fr - first_flag[e.cell])
+        for k, v in lead.items():
+            v = np.array(v)
+            out[f"lead_{k}_before_frac"] = float(np.mean(v > 0))
+            out[f"lead_{k}_median_min"] = float(np.median(np.minimum(v, 1e4)))
     out["ttc_all_min"] = [float(confirmed_at[i] - sc.events[i].t_start) if i in confirmed_at else None for i in range(n_ev)]
     return out
