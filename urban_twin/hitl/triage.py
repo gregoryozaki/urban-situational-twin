@@ -287,6 +287,8 @@ def run(
         out["silent_pos_frac"] = float(np.mean(S[Y == 1]))
         out["twin_recall_silent"] = float(np.mean(P[(Y == 1) & S] >= 0.5)) if np.any((Y == 1) & S) else np.nan
         out["twin_fpr_silent"] = float(np.mean(P[(Y == 0) & S] >= 0.5))
+        out["twin_fp_cells_per_snapshot"] = float(np.sum((P >= 0.5) & (Y == 0) & S) / len(naive_samples))
+        out["twin_fp_cells_all_per_snapshot"] = float(np.sum((P >= 0.5) & (Y == 0)) / len(naive_samples))
         # early warning: event cells flagged (belief >= 0.5) before their first report
         lead = {}
         for e in sc.events:
