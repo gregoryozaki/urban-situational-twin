@@ -41,6 +41,10 @@ def main() -> None:
         T = np.stack([fam[i] for i, *_ in rows])
         V = np.stack([vp for *_, vp, _ in rows])
         P = fuse(np.full(3, 1 / 3), T, V)
+        MEAN = (T + V) / 2
+        MAXC = np.where((T.max(1) >= V.max(1))[:, None], T, V)
+        img_wrong = V.argmax(1) != y
+        txt_wrong = T.argmax(1) != y
         rule = []
         for (i, scene, vl, vp, mis) in rows:
             tl = labels[int(np.argmax(ptxt[i]))]
@@ -66,6 +70,13 @@ def main() -> None:
             "text_only": summary(T),
             "visual_only": summary(V),
             "poe_fusion": summary(P),
+            "mean_fusion": summary(MEAN),
+            "max_confidence_fusion": summary(MAXC),
+            "img_wrong_frac": float(img_wrong.mean()),
+            "acc_when_image_wrong": {"image": 0.0, "poe": float((P.argmax(1)[img_wrong] == y[img_wrong]).mean()),
+                                     "mean": float((MEAN.argmax(1)[img_wrong] == y[img_wrong]).mean())},
+            "acc_when_text_wrong": {"text": 0.0, "poe": float((P.argmax(1)[txt_wrong] == y[txt_wrong]).mean())},
+            "acc_when_both_wrong_poe": float((P.argmax(1)[img_wrong & txt_wrong] == y[img_wrong & txt_wrong]).mean()),
         }
         if not cal:
             rp = np.array([FAMILIES.index(r) if r in FAMILIES else -1 for r in rule])
