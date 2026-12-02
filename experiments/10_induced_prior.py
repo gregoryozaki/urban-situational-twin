@@ -4,6 +4,7 @@ import importlib.util
 
 import numpy as np
 from common import load_text, visual_model
+from sklearn.metrics import f1_score
 
 from urban_twin.ai.calibration import brier, ece
 from urban_twin.ai.fusion import FAMILIES, TEXT_TO_FAMILY
@@ -30,5 +31,5 @@ pi_text = np.array([3 / 9 + 1 / 27, 4 / 9 + 1 / 27, 1 / 9 + 1 / 27])  # nine bal
 for name, pt in (("uniform", np.full(3, 1 / 3)), ("induced", pi_text)):
     P = T / pt * V * 3
     P /= P.sum(1, keepdims=True)
-    print(name, round(float((P.argmax(1) == y).mean()), 3), round(ece(P, y), 3), round(brier(P, y), 3))
+    print(name, round(float((P.argmax(1) == y).mean()), 3), round(float(f1_score(y, P.argmax(1), average='macro')), 3), round(ece(P, y), 3), round(brier(P, y), 3))
 print("induced text family prior", pi_text.round(3))
